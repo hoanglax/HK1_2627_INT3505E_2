@@ -2,8 +2,14 @@ openapi: 3.1.0
 
 info:
   title: Social Network API
-  version: 1.0.0
-  description: Baseline API for authentication and post management.
+  version: 1.1.0
+  description: |
+    JSON API for authentication and post management. Requests are limited to
+    120 per minute per IP and operation unless stated otherwise. Rate-limited
+    operations return X-RateLimit-Limit, X-RateLimit-Remaining,
+    X-RateLimit-Reset and Retry-After. Authentication and post responses
+    include Cache-Control: no-store. Production requires HTTPS except for the
+    health check, and serves HSTS over HTTPS.
 
 servers:
   - url: http://127.0.0.1:5000
@@ -20,8 +26,7 @@ paths:
       tags:
         - Authentication
       summary: Authenticate a user
-      x-rate-limit-planned: true
-      description: Login using email and password to receive access and refresh tokens.
+      description: Login using email and password. Limit of 5 requests per minute and 20 per hour per IP.
       security: []
 
       requestBody:
@@ -30,6 +35,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required:
                 - email
                 - password
@@ -37,10 +43,13 @@ paths:
                 email:
                   type: string
                   format: email
+                  maxLength: 254
                   example: user@example.com
                 password:
                   type: string
                   format: password
+                  minLength: 1
+                  maxLength: 1024
                   example: StrongPassword123
 
       responses:
@@ -66,11 +75,9 @@ paths:
                 $ref: '#/components/schemas/Error'
 
         "429":
-          description: Too many login attempts (planned)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/RateLimited'
+        "413":
+          $ref: '#/components/responses/BodyTooLarge'
 
         "500":
           description: Internal server error
@@ -85,8 +92,7 @@ paths:
       tags:
         - Authentication
       summary: Refresh access token
-      x-rate-limit-planned: true
-      description: Exchange a valid refresh token for a new access and refresh token. The previous refresh token is consumed atomically and cannot be reused.
+      description: Exchange and atomically consume a valid refresh token. Limit of 10 requests per minute and 60 per hour per IP.
       security: []
 
       requestBody:
@@ -95,12 +101,15 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required:
                 - refresh_token
               properties:
                 refresh_token:
                   type: string
                   description: Valid refresh token
+                  maxLength: 4096
+                  pattern: '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$'
 
       responses:
         "200":
@@ -125,11 +134,9 @@ paths:
                 $ref: '#/components/schemas/Error'
 
         "429":
-          description: Too many refresh attempts (planned)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/RateLimited'
+        "413":
+          $ref: '#/components/responses/BodyTooLarge'
 
         "500":
           description: Internal server error
@@ -154,6 +161,8 @@ paths:
                 properties:
                   status:
                     const: ok
+        "429":
+          $ref: '#/components/responses/RateLimited'
 
   /posts:
     get:
@@ -163,6 +172,8 @@ paths:
       security:
         - BearerAuth: [posts:read]
       responses:
+        "429":
+          $ref: '#/components/responses/RateLimited'
         "200":
           description: Visible posts
           content:
@@ -192,7 +203,7 @@ paths:
     post:
       tags: [Posts]
       summary: Create a post
-      description: The caller becomes the author. Visibility defaults to public.
+      description: The caller becomes the author. Visibility defaults to public. Limit of 10 requests per minute per authenticated user, in addition to the default IP limit.
       security:
         - BearerAuth: [posts:write]
       requestBody:
@@ -202,6 +213,10 @@ paths:
             schema:
               $ref: '#/components/schemas/PostInput'
       responses:
+        "413":
+          $ref: '#/components/responses/BodyTooLarge'
+        "429":
+          $ref: '#/components/responses/RateLimited'
         "201":
           description: Post created
           content:
@@ -243,7 +258,6 @@ paths:
       tags:
         - Posts
       summary: Get a post by ID
-      x-rate-limit-planned: true
       description: Requires posts:read. Only the owner can view a private post.
 
       security:
@@ -251,14 +265,7 @@ paths:
             - posts:read
 
       parameters:
-        - name: id
-          in: path
-          required: true
-          description: Unique post identifier
-          schema:
-            type: string
-            pattern: '^[A-Za-z0-9_-]+$'
-          example: post_123
+        - $ref: '#/components/parameters/PostId'
 
       responses:
         "200":
@@ -297,11 +304,7 @@ paths:
                 $ref: '#/components/schemas/Error'
 
         "429":
-          description: Too many requests (planned)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/RateLimited'
 
         "500":
           description: Internal server error
@@ -331,6 +334,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Post'
+        "413":
+          $ref: '#/components/responses/BodyTooLarge'
+        "429":
+          $ref: '#/components/responses/RateLimited'
         "400":
           description: Invalid request or post ID
           content:
@@ -382,6 +389,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Post'
+        "413":
+          $ref: '#/components/responses/BodyTooLarge'
+        "429":
+          $ref: '#/components/responses/RateLimited'
         "400":
           description: Invalid request or post ID
           content:
@@ -423,6 +434,8 @@ paths:
       responses:
         "204":
           description: Post deleted
+        "429":
+          $ref: '#/components/responses/RateLimited'
         "400":
           description: Invalid request or post ID
           content:
@@ -455,6 +468,34 @@ paths:
                 $ref: '#/components/schemas/Error'
 
 components:
+  responses:
+    RateLimited:
+      description: Too many requests
+      headers:
+        X-RateLimit-Limit:
+          schema: {type: integer}
+        X-RateLimit-Remaining:
+          schema: {type: integer}
+        X-RateLimit-Reset:
+          description: Window reset as a Unix timestamp in seconds.
+          schema: {type: integer}
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema: {type: integer}
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: RATE_LIMIT_EXCEEDED
+            message: Too many requests
+    BodyTooLarge:
+      description: Request body exceeds 64 KiB
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
   parameters:
     PostId:
       name: id
@@ -463,6 +504,7 @@ components:
       description: Unique post identifier
       schema:
         type: string
+        maxLength: 128
         pattern: '^[A-Za-z0-9_-]+$'
       example: post_123
 
@@ -485,6 +527,7 @@ components:
       properties:
         content:
           type: string
+          maxLength: 5000
           pattern: '\S'
         visibility:
           type: string

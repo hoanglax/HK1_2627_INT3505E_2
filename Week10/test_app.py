@@ -1,3 +1,4 @@
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
@@ -13,10 +14,11 @@ SECRET = "pytest-only-secret-12345678901234567890"
 PASSWORD = "DemoPassword123"
 
 
-@pytest.fixture(scope="module")
-def app(tmp_path_factory):
-    database = tmp_path_factory.mktemp("baseline") / "test.db"
-    application = create_app({"TESTING": True, "JWT_SECRET": SECRET,
+@pytest.fixture
+def app(tmp_path):
+    database = tmp_path / "test.db"
+    application = create_app({"TESTING": True, "APP_ENV": "local", "TRUST_PROXY": False,
+                              "JWT_SECRET": SECRET,
                               "DATABASE_URL": f"sqlite:///{database.as_posix()}"})
     seed(application)
     yield application
@@ -168,3 +170,114 @@ def test_expired_refresh_token(client):
     claims["exp"] = 0
     expired = jwt.encode(claims, SECRET, algorithm="HS256")
     assert refresh(client, expired).status_code == 401
+
+
+def test_http_security_headers(client):
+    for response in (client.get("/healthz"), client.get("/posts"),
+                     client.get("/does-not-exist")):
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.headers["X-Frame-Options"] == "DENY"
+        assert "default-src 'none'" in response.headers["Content-Security-Policy"]
+        assert "frame-ancestors 'none'" in response.headers["Content-Security-Policy"]
+        assert "Strict-Transport-Security" not in response.headers
+    login_response = client.post("/auth/login", json={"email": "alice@example.com",
+                                                      "password": PASSWORD})
+    assert login_response.headers["Cache-Control"] == "no-store"
+    rotated = refresh(client, login_response.json["refresh_token"])
+    assert rotated.headers["Cache-Control"] == "no-store"
+    private = client.get("/posts/post_alice_private",
+                         headers=bearer(rotated.json["access_token"]))
+    assert private.status_code == 200
+    assert private.headers["Cache-Control"] == "no-store"
+
+
+def test_production_https_policy(monkeypatch):
+    monkeypatch.setenv("FLASK_DEBUG", "1")
+    app = create_app({"TESTING": True, "APP_ENV": "production", "JWT_SECRET": SECRET,
+                      "REDIS_URL": "redis://unused:6379", "TRUST_PROXY": False,
+                      "DATABASE_URL": "sqlite://"})
+    assert not app.debug
+    with pytest.raises(RuntimeError, match="Demo accounts"):
+        seed(app)
+    with app.test_client() as client:
+        redirect = client.get("/posts", headers={"X-Forwarded-Proto": "https"})
+        assert redirect.status_code == 301
+        assert redirect.location.startswith("https://")
+        assert "Strict-Transport-Security" not in redirect.headers
+        assert client.get("/healthz").status_code == 200
+        secure = client.get("/posts", base_url="https://localhost")
+        assert secure.status_code == 401
+        assert secure.headers["Strict-Transport-Security"] == "max-age=31536000"
+
+
+def test_missing_secret_and_production_redis():
+    with pytest.raises(RuntimeError, match="JWT_SECRET"):
+        create_app({"TESTING": True, "JWT_SECRET": ""})
+    with pytest.raises(RuntimeError, match="REDIS_URL"):
+        create_app({"TESTING": True, "APP_ENV": "production", "JWT_SECRET": SECRET,
+                    "REDIS_URL": "memory://"})
+
+
+def test_login_rate_limit_ignores_untrusted_forwarded_for(client):
+    for attempt in range(6):
+        response = client.post("/auth/login", json={},
+                               headers={"X-Forwarded-For": f"192.0.2.{attempt + 1}"})
+        assert response.status_code == (400 if attempt < 5 else 429)
+    assert response.json == {"code": "RATE_LIMIT_EXCEEDED", "message": "Too many requests"}
+    assert response.headers["X-RateLimit-Limit"] == "5"
+    assert response.headers["X-RateLimit-Remaining"] == "0"
+    assert int(response.headers["X-RateLimit-Reset"]) > 0
+    assert int(response.headers["Retry-After"]) > 0
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_refresh_and_default_rate_limits(client):
+    for attempt in range(11):
+        response = refresh(client, "invalid")
+        assert response.status_code == (400 if attempt < 10 else 429)
+    for attempt in range(121):
+        response = client.get("/healthz")
+        assert response.status_code == (200 if attempt < 120 else 429)
+
+
+def test_login_hourly_rate_limit(client, monkeypatch):
+    now = time.time()
+    for minute in range(5):
+        monkeypatch.setattr(time, "time", lambda: now + 61 * minute)
+        for _ in range(5 if minute < 4 else 1):
+            response = client.post("/auth/login", json={})
+            assert response.status_code == (400 if minute < 4 else 429)
+    assert response.headers["X-RateLimit-Limit"] == "20"
+
+
+def test_post_limit_uses_verified_user_across_ips(client):
+    alice = login(client)["access_token"]
+    bob = login(client, "bob")["access_token"]
+    forged = jwt.encode(jwt.decode(alice, SECRET, algorithms=["HS256"]),
+                        "different-secret-12345678901234567890", algorithm="HS256")
+    for _ in range(11):
+        assert client.post("/posts", headers=bearer(forged), json={}).status_code == 401
+    for attempt in range(11):
+        response = client.post("/posts", headers=bearer(alice), json={"content": "Hello"},
+                               environ_overrides={"REMOTE_ADDR": f"192.0.2.{attempt + 1}"})
+        assert response.status_code == (201 if attempt < 10 else 429)
+    assert response.headers["X-RateLimit-Limit"] == "10"
+    assert client.post("/posts", headers=bearer(bob), json={"content": "Hi"}).status_code == 201
+
+
+def test_validation_bounds_and_immutable_fields(client):
+    for fields in ({"email": "a" * 253 + "@b", "password": "x"},
+                   {"email": "alice@example.com", "password": "x" * 1025},
+                   {"email": "alice@example.com", "password": "x", "scope": "posts:write"}):
+        assert client.post("/auth/login", json=fields).status_code == 400
+    assert client.post("/auth/refresh", json={"refresh_token": "x" * 4097}).status_code == 400
+    headers = bearer(login(client)["access_token"])
+    for fields in ({"content": 42}, {"content": "x" * 5001}, {"content": "\ud800"},
+                   {"content": "x", "visibility": ["public"]}):
+        assert client.post("/posts", headers=headers, json=fields).status_code == 400
+    for method in (client.put, client.patch):
+        response = method("/posts/post_alice_public", headers=headers,
+                          json={"content": "x", "author_id": "user_bob"})
+        assert response.status_code == 400
+    assert client.get("/posts/" + "x" * 129, headers=headers).status_code == 400
+    assert client.post("/posts", headers=headers, json={"content": "x" * 65536}).status_code == 413

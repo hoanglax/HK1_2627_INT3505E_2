@@ -1,22 +1,24 @@
 ﻿# Social Network API · Tuần 10
 
-Baseline API chạy trên Flask và SQLite. Xem [hợp đồng OpenAPI](openapi.yaml) để biết cấu trúc request và response.
+Social Network API chạy trên Flask và SQLite, dùng Redis để chia sẻ bộ đếm rate limit giữa các Gunicorn worker. Xem [hợp đồng OpenAPI](openapi.yaml) để biết cấu trúc request và response.
 
 ## Cài đặt và chạy
 
-Chạy các lệnh PowerShell từ thư mục `Week10`. Cần Python 3.11 trở lên.
+Chạy các lệnh PowerShell từ thư mục `Week10`. Cần Python 3.11 trở lên. Để chạy Flask trực tiếp, cần Redis tại `127.0.0.1:6379` hoặc cấu hình `REDIS_URL` trỏ đến Redis có sẵn. Phần Docker Compose bên dưới khởi động cả hai dịch vụ.
 
 ```powershell
 python -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
 & $python -m pip install -r requirements.txt
-$jwtSecret = & $python -c "import secrets; print(secrets.token_hex(32))"
-(Get-Content .env.example) -replace '^JWT_SECRET=$', "JWT_SECRET=$jwtSecret" | Set-Content .env -Encoding ascii
+if (-not (Test-Path .env)) {
+    $jwtSecret = & $python -c "import secrets; print(secrets.token_hex(32))"
+    (Get-Content .env.example) -replace '^JWT_SECRET=$', "JWT_SECRET=$jwtSecret" | Set-Content .env -Encoding ascii
+}
 & $python seed.py
 & $python -m flask --app app run
 ```
 
-Tạo `.env` một lần. Lệnh tạo khóa sẽ ghi đè `.env` nếu chạy lại và các token đã cấp sẽ mất hiệu lực khi đổi khóa. SQLite dùng file `baseline.db` trong thư mục chạy lệnh. `seed.py` tạo bảng và bổ sung dữ liệu mẫu còn thiếu. Có thể chạy lại mà không ghi đè dữ liệu hiện có.
+Giữ `.env` ở máy local. Đổi khóa sẽ làm mất hiệu lực token đã cấp. SQLite dùng file `baseline.db` trong thư mục chạy lệnh. `seed.py` tạo bảng và bổ sung dữ liệu mẫu còn thiếu. Có thể chạy lại mà không ghi đè dữ liệu hiện có.
 
 ## Demo qua HTTP
 
@@ -65,23 +67,34 @@ Invoke-RestMethod $postUrl -Method Delete -Headers $headers
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Pytest dùng cơ sở dữ liệu SQLite tạm và Flask test client.
+Pytest dùng SQLite tạm, Flask test client và bộ đếm trong bộ nhớ riêng cho từng ứng dụng test. Ca kiểm thử HSTS giả lập request HTTPS ở tầng WSGI.
 
+## Giai đoạn 2 · Các lớp bảo vệ
 
-## Giai đoạn 1 · Docker
+- `JWT_SECRET` được truyền qua môi trường, yêu cầu tối thiểu 32 byte. Chế độ `APP_ENV=production` tắt Flask debug, yêu cầu `REDIS_URL` và chặn lệnh seed tài khoản demo. Đặt cả URL Redis qua môi trường nếu URL chứa mật khẩu.
+- Flask-Talisman đặt CSP `default-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff` và `X-Frame-Options: DENY`. Các phản hồi auth và posts có `Cache-Control: no-store`.
+- Production chuyển hướng sang HTTPS, trừ `/healthz` phục vụ health check nội bộ. HSTS có `max-age=31536000` trên HTTPS. Local chạy HTTP. Chỉ kiểm chứng được HSTS trên đường truyền thật khi truy cập qua HTTPS với chứng chỉ hợp lệ.
+- Mặc định IP lấy từ kết nối trực tiếp. Chỉ đặt `TRUST_PROXY=1` khi đúng một reverse proxy tin cậy là đường duy nhất vào API. Cấu hình proxy ghi đè `X-Forwarded-For` bằng IP kết nối và `X-Forwarded-Proto` bằng scheme thực tế. Giữ cổng backend ở mạng riêng của proxy hoặc loopback và giới hạn host hợp lệ tại proxy.
+- Login giới hạn 5 lần/phút và 20 lần/giờ theo IP. Refresh giới hạn 10 lần/phút và 60 lần/giờ theo IP. Mặc định 120 lần/phút theo IP cho mỗi endpoint. `POST /posts` áp dụng thêm 10 lần/phút theo ID người dùng sau khi xác minh JWT và tra cứu tài khoản. Request lỗi vẫn tính vào hạn mức áp dụng. Khi đạt ngưỡng, API trả JSON `RATE_LIMIT_EXCEEDED`, cùng các header `X-RateLimit-*` và `Retry-After`. Khi nhiều ngưỡng cùng áp dụng, bộ header thể hiện một ngưỡng.
+- API kiểm tra kiểu, trường bắt buộc, trường được phép và giới hạn độ dài. Body tối đa 64 KiB. Nội dung bài viết tối đa 5.000 ký tự. API lấy `author_id` từ người dùng đã xác thực, kiểm tra scope lẫn quyền trên bài viết và truy vấn qua SQLAlchemy.
 
-Từ `Week10`, tạo `.env` theo phần cài đặt nếu file chưa có. Các lệnh sau chạy trên PowerShell với Docker ở chế độ Linux containers.
+### Demo Docker Compose và curl.exe
+
+Từ `Week10`, dùng Docker Desktop ở chế độ Linux containers. Compose nhận `JWT_SECRET` qua môi trường hoặc từ file `.env` đã tạo ở trên.
 
 ```powershell
-docker build -t week10-stage1:local .
-docker volume create week10-demo-data
-docker run --rm --env-file .env -e DATABASE_URL=sqlite:////data/baseline.db --mount type=volume,source=week10-demo-data,target=/data week10-stage1:local python seed.py
-docker run -d --name week10-demo --env-file .env -e DATABASE_URL=sqlite:////data/baseline.db --mount type=volume,source=week10-demo-data,target=/data -p 127.0.0.1:8000:8000 week10-stage1:local
-(Invoke-WebRequest http://127.0.0.1:8000/healthz -UseBasicParsing).StatusCode
-docker exec week10-demo id
+docker compose build
+docker compose run --rm api python seed.py
+docker compose up -d --wait
+docker compose exec redis redis-cli ping
+curl.exe -i http://127.0.0.1:8000/healthz
+New-Item -ItemType Directory -Path evidence/security -Force | Out-Null
+.\demo-security.ps1 6>&1 | Tee-Object -FilePath evidence/security/curl.txt
 ```
 
-Sau khi Gunicorn khởi động, health check trả `200`. Có thể chạy lại phần demo HTTP với `$api = "http://127.0.0.1:8000"`. Khi thay container demo, chạy `docker rm -f week10-demo` và lặp lại lệnh `docker run -d` với cùng volume. Giữ volume để giữ cơ sở dữ liệu. `--env-file` truyền secrets lúc chạy, còn tùy chọn `-e DATABASE_URL` ghi đè URL dùng cho Flask cục bộ.
+Script dùng `curl.exe` để kiểm tra HTTP 200, 201, 204, 400, 401, 403 và 429. Script kiểm tra header bảo mật, header rate limit và việc Bob bị chặn đọc bài private hoặc sửa/xóa bài của Alice. Output chỉ ghi status, mã lỗi và các header đã chọn. Chạy demo trên dữ liệu mẫu và một cửa sổ rate limit mới. Nếu chạy lại ngay, đợi hạn mức phút hết hoặc tạo Compose project demo riêng. Hạn mức login theo giờ vẫn áp dụng.
+
+API được bind vào loopback, và Redis chỉ có cổng nội bộ Docker. `docker compose down` giữ volume SQLite để dùng lại. Có thể đặt `$env:WEEK10_PORT = '18080'` trước khi chạy Compose và gọi `.\demo-security.ps1 -Api http://127.0.0.1:18080`. Log test cục bộ ở [evidence/security](evidence/security).
 
 ## GitHub Actions và GHCR
 
@@ -101,7 +114,7 @@ Thay `<RUN_ID>` bằng ID từ danh sách. Có thể xem tab **Actions** trên G
 
 ## Triển khai trên Ubuntu
 
-VM cần Docker Engine, Bash, curl và flock. Tài khoản deploy cần quyền chạy Docker. Với package private, đăng nhập GHCR trên VM bằng thông tin có quyền đọc package. Tạo `~/.config/week10/api.env` với quyền `600` và đặt `JWT_SECRET` dài ít nhất 32 byte. Giữ nguyên khóa giữa các lần cập nhật để token đã cấp tiếp tục hoạt động.
+VM cần Docker Engine, Bash, curl, flock, reverse proxy kết thúc TLS và một Redis riêng mà container API truy cập được. Tài khoản deploy cần quyền chạy Docker. Với package private, đăng nhập GHCR trên VM bằng thông tin có quyền đọc package. Tạo `~/.config/week10/api.env` với quyền `600`. Đặt `JWT_SECRET` dài ít nhất 32 byte, `REDIS_URL` và `TRUST_PROXY=1` nếu proxy đáp ứng các điều kiện trên. Giữ nguyên khóa giữa các lần cập nhật để token đã cấp tiếp tục hoạt động.
 
 Sau khi image SHA được publish, chạy từ bản checkout trên VM.
 
@@ -110,7 +123,7 @@ bash Week10/deploy.sh "$GIT_SHA" ghcr.io/hoanglax/hk1_2627_int3505e_2/social-net
 curl -fsS http://127.0.0.1:8000/healthz
 ```
 
-Script pull đúng tag SHA, seed khi file SQLite chưa tồn tại và gắn lại volume `week10-social-data`. Trong lúc cập nhật, container cũ tạm dừng và được giữ lại để khôi phục nếu ứng viên không trả HTTP 200. Cách này có gián đoạn ngắn khi thay container. Port được bind vào loopback của VM. Có thể đặt `WEEK10_PORT` hoặc `WEEK10_ENV_FILE` khi triển khai thủ công.
+Script pull đúng tag SHA, tạo schema khi cần và gắn lại volume `week10-social-data`. Dùng cơ sở dữ liệu production với tài khoản được cấp riêng. Trong lúc cập nhật, container cũ tạm dừng và được giữ lại để khôi phục nếu ứng viên không trả HTTP 200. Cách này có gián đoạn ngắn khi thay container. Port được bind vào loopback của VM. Có thể đặt `WEEK10_PORT` hoặc `WEEK10_ENV_FILE` khi triển khai thủ công. Sau khi cấu hình TLS, dùng `curl -i https://<hostname>/healthz` để kiểm tra `Strict-Transport-Security: max-age=31536000`.
 
 Để chuẩn bị triển khai tự động, tạo GitHub environment `week10-production` với secrets `WEEK10_SSH_HOST`, `WEEK10_SSH_USER`, `WEEK10_SSH_KEY` và `WEEK10_SSH_KNOWN_HOSTS`. Xác minh SSH host key trước khi lưu known_hosts. Sau khi chuẩn bị VM, quyền pull package và env file trên VM, đặt repository variable `ENABLE_WEEK10_DEPLOY=true`. Job deploy gửi script qua SSH sau khi job publish thành công.
 

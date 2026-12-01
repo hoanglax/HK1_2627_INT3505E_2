@@ -1,0 +1,27 @@
+services:
+  api:
+    build: .
+    environment:
+      APP_ENV: local
+      FLASK_DEBUG: "0"
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the environment or local .env}
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: sqlite:////data/baseline.db
+    ports:
+      - "127.0.0.1:${WEEK10_PORT:-8000}:8000"
+    volumes:
+      - sqlite-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  sqlite-data:

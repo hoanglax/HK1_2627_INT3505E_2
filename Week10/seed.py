@@ -5,6 +5,8 @@ from app import Base, Post, RefreshToken, User, create_app
 
 
 def seed(app):
+    if app.config["APP_ENV"] == "production":
+        raise RuntimeError("Demo accounts are available only in local mode.")
     Base.metadata.create_all(app.extensions["engine"])
     with app.extensions["db_session"].begin() as db:
         for name in ("alice", "bob"):
@@ -33,7 +35,9 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--revoke-refresh-tokens", metavar="EMAIL")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--revoke-refresh-tokens", metavar="EMAIL")
+    action.add_argument("--init-db", action="store_true")
     args = parser.parse_args()
     app = create_app()
     if args.revoke_refresh_tokens:
@@ -42,6 +46,9 @@ if __name__ == "__main__":
         except ValueError as exception:
             parser.error(str(exception))
         print(f"Revoked {count} refresh token(s).")
+    elif args.init_db:
+        Base.metadata.create_all(app.extensions["engine"])
+        print("Database schema initialized.")
     else:
         seed(app)
         print("Database initialized with demo users and posts.")

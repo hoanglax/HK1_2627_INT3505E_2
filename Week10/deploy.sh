@@ -39,11 +39,12 @@ docker pull "$image"
 # Use the pulled ID even if the remote tag changes during this deployment.
 image_id=$(docker image inspect --format '{{.Id}}' "$image")
 docker volume create "$volume" >/dev/null
-options=(--env-file "$env_file" --env DATABASE_URL=sqlite:////data/baseline.db
+options=(--env-file "$env_file" --env APP_ENV=production --env FLASK_DEBUG=0
+         --env DATABASE_URL=sqlite:////data/baseline.db
          --mount "type=volume,source=$volume,target=/data")
 
 # A named volume receives the non-root ownership of /data on first mount.
-docker run --rm "${options[@]}" "$image_id" sh -ec 'test -f /data/baseline.db || python seed.py'
+docker run --rm "${options[@]}" "$image_id" python seed.py --init-db
 
 candidate_started=0
 previous_saved=0
