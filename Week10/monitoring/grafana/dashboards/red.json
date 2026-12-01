@@ -1,0 +1,215 @@
+{
+  "uid": "week10-red",
+  "title": "Social Network API RED",
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "browser",
+  "refresh": "10s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Request Rate (req/s)",
+      "description": "HTTP requests per second over the last minute.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "week10-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "decimals": 2,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "week10-prometheus"
+          },
+          "expr": "sum(rate(flask_http_request_total{job=\"social-api\"}[1m])) or (0 * sum(up{job=\"social-api\"} == 1))",
+          "range": true,
+          "legendFormat": "Request Rate (req/s)"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Error Rate (HTTP 5xx, %)",
+      "description": "Share of requests with an HTTP 5xx response. A healthy idle target displays 0%.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "week10-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "week10-prometheus"
+          },
+          "expr": "(100 * ((sum(rate(flask_http_request_total{job=\"social-api\",status=~\"5..\"}[1m]))) or vector(0)) / (sum(rate(flask_http_request_total{job=\"social-api\"}[1m])) > 0)) or (0 * sum(up{job=\"social-api\"} == 1))",
+          "range": true,
+          "legendFormat": "Error Rate (HTTP 5xx, %)"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Duration p50 (ms)",
+      "description": "Median latency estimated from the request histogram. No sample is shown for idle windows.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "week10-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "week10-prometheus"
+          },
+          "expr": "(1000 * histogram_quantile(0.50, sum by (le) (rate(flask_http_request_duration_seconds_bucket{job=\"social-api\"}[1m])))) and (sum(rate(flask_http_request_total{job=\"social-api\"}[1m])) > 0)",
+          "range": true,
+          "legendFormat": "Duration p50 (ms)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Duration p95 (ms)",
+      "description": "95th percentile estimated from the request histogram. No sample is shown for idle windows.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "week10-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "week10-prometheus"
+          },
+          "expr": "(1000 * histogram_quantile(0.95, sum by (le) (rate(flask_http_request_duration_seconds_bucket{job=\"social-api\"}[1m])))) and (sum(rate(flask_http_request_total{job=\"social-api\"}[1m])) > 0)",
+          "range": true,
+          "legendFormat": "Duration p95 (ms)"
+        }
+      ]
+    }
+  ]
+}

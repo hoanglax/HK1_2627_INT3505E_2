@@ -12,8 +12,10 @@ info:
     health check, and serves HSTS over HTTPS.
 
 servers:
+  - url: http://127.0.0.1:8000
+    description: Docker Compose demo
   - url: http://127.0.0.1:5000
-  - url: https://api.socialnetwork.com/v1
+    description: Local Flask development server
 
 tags:
   - name: Authentication

@@ -4,9 +4,10 @@ from datetime import UTC, datetime
 
 import jwt
 import pytest
+from prometheus_client.parser import text_string_to_metric_families
 from werkzeug.security import check_password_hash
 
-from app import User, create_app
+from app import User, create_app, create_metrics_app
 from seed import revoke_refresh_tokens, seed
 
 
@@ -281,3 +282,47 @@ def test_validation_bounds_and_immutable_fields(client):
         assert response.status_code == 400
     assert client.get("/posts/" + "x" * 129, headers=headers).status_code == 400
     assert client.post("/posts", headers=headers, json={"content": "x" * 65536}).status_code == 413
+
+
+def test_metrics_listener_is_separate_and_does_not_count_scrapes(app, client):
+    scrape = create_metrics_app(app.extensions["prometheus"]).test_client()
+    assert client.get("/metrics").status_code == 404
+    assert client.get("/healthz").status_code == 200
+    assert scrape.get("/posts").status_code == 404
+    for _ in range(125):
+        response = scrape.get("/metrics")
+        assert response.status_code == 200
+    assert response.mimetype == "text/plain"
+    assert 'flask_http_request_total{' not in response.get_data(as_text=True)
+
+
+def test_metrics_capture_status_latency_and_route_templates(app, client):
+    @app.get("/test-unavailable")
+    def unavailable():
+        return "", 503
+
+    token = login(client)["access_token"]
+    assert client.get("/posts/post_alice_public", headers=bearer(token)).status_code == 200
+    assert client.get("/posts/post_alice_private", headers=bearer(token)).status_code == 200
+    assert client.get("/posts").status_code == 401
+    assert client.get("/test-unavailable").status_code == 503
+    for attempt in range(5):
+        assert client.post("/auth/login", json={}).status_code == (400 if attempt < 4 else 429)
+
+    scrape = create_metrics_app(app.extensions["prometheus"]).test_client()
+    output = scrape.get("/metrics").get_data(as_text=True)
+    for secret in (token, PASSWORD, SECRET, "user_alice", "post_alice_public", "post_alice_private"):
+        assert secret not in output
+    samples = {(sample.name, frozenset(sample.labels.items())): sample.value
+               for family in text_string_to_metric_families(output) for sample in family.samples}
+    for method, status, count in (("GET", "200", 2), ("GET", "401", 1), ("GET", "503", 1),
+                                   ("POST", "429", 1)):
+        labels = frozenset({"method": method, "status": status}.items())
+        assert samples["flask_http_request_total", labels] == count
+    for route, method, status, count in (("/posts/<id>", "GET", "200", 2),
+                                          ("/auth/login", "POST", "429", 1)):
+        labels = {"url_rule": route, "method": method, "status": status}
+        assert samples["flask_http_request_duration_seconds_count",
+                       frozenset(labels.items())] == count
+        assert samples["flask_http_request_duration_seconds_bucket",
+                       frozenset({**labels, "le": "+Inf"}.items())] == count

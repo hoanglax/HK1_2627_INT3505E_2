@@ -3,6 +3,7 @@ import re
 from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
+from threading import Thread
 from uuid import uuid4
 
 import jwt
@@ -11,11 +12,14 @@ from flask import Flask, g, jsonify, request
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_talisman import Talisman
+from prometheus_client import CollectorRegistry
+from prometheus_flask_exporter import PrometheusMetrics
 from sqlalchemy import DateTime, ForeignKey, String, create_engine, delete, or_, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.serving import make_server
 
 
 SURROGATE = re.compile(r"[\ud800-\udfff]")
@@ -100,6 +104,14 @@ def create_app(config=None):
         not redis_url or not redis_url.startswith(("redis://", "rediss://"))
     ):
         raise RuntimeError("Set REDIS_URL to a Redis connection URL.")
+
+    app.extensions["prometheus"] = PrometheusMetrics(
+        app,
+        path=None,
+        registry=CollectorRegistry(),
+        group_by="url_rule",
+        excluded_paths=r"^/(healthz|metrics)$",
+    )
 
     if app.config["TRUST_PROXY"]:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
@@ -364,6 +376,21 @@ def create_app(config=None):
         g.db.commit()
         return "", 204
 
+    return app
+
+
+def create_metrics_app(exporter):
+    metrics_app = Flask("week10_metrics", static_folder=None)
+    exporter.register_endpoint("/metrics", app=metrics_app)
+    return metrics_app
+
+
+def create_monitoring_app():
+    """Compose entry point, run with one Gunicorn worker and no preload."""
+    app = create_app()
+    metrics_app = create_metrics_app(app.extensions["prometheus"])
+    server = make_server("0.0.0.0", 9100, metrics_app, threaded=True)
+    Thread(target=server.serve_forever, daemon=True).start()
     return app
 
 

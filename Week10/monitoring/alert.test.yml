@@ -1,0 +1,30 @@
+rule_files:
+  - alert.yml
+evaluation_interval: 10s
+tests:
+  - name: sustained latency above one second
+    interval: 10s
+    input_series:
+      - series: 'flask_http_request_duration_seconds_bucket{job="social-api",le="1"}'
+        values: '0+0x36'
+      - series: 'flask_http_request_duration_seconds_bucket{job="social-api",le="2.5"}'
+        values: '0+10x36'
+      - series: 'flask_http_request_duration_seconds_bucket{job="social-api",le="+Inf"}'
+        values: '0+10x36'
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="ApiP95High",alertstate="pending"}'
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ApiP95High",alertstate="pending",severity="warning"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ApiP95High
+        exp_alerts: []
+      - eval_time: 5m10s
+        alertname: ApiP95High
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: API p95 latency has exceeded 1 second for 5 minutes
