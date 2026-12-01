@@ -1,0 +1,18 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.db
+*.db-*
+# Local working documents
+PROGRESS.md
+evidence/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Local database
+*.sqlite
+*.sqlite3

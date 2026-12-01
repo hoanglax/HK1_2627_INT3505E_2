@@ -1,0 +1,554 @@
+openapi: 3.1.0
+
+info:
+  title: Social Network API
+  version: 1.0.0
+  description: Baseline API for authentication and post management.
+
+servers:
+  - url: http://127.0.0.1:5000
+  - url: https://api.socialnetwork.com/v1
+
+tags:
+  - name: Authentication
+  - name: Posts
+
+paths:
+
+  /auth/login:
+    post:
+      tags:
+        - Authentication
+      summary: Authenticate a user
+      x-rate-limit-planned: true
+      description: Login using email and password to receive access and refresh tokens.
+      security: []
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+                password:
+                  type: string
+                  format: password
+                  example: StrongPassword123
+
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+
+        "400":
+          description: Invalid request format or missing fields
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "401":
+          description: Invalid email or password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "429":
+          description: Too many login attempts (planned)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+
+  /auth/refresh:
+    post:
+      tags:
+        - Authentication
+      summary: Refresh access token
+      x-rate-limit-planned: true
+      description: Exchange a valid refresh token for a new access and refresh token. The previous refresh token is consumed atomically and cannot be reused.
+      security: []
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - refresh_token
+              properties:
+                refresh_token:
+                  type: string
+                  description: Valid refresh token
+
+      responses:
+        "200":
+          description: Token refreshed successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+
+        "400":
+          description: Missing or malformed refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "401":
+          description: Invalid, expired, revoked or reused refresh token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "429":
+          description: Too many refresh attempts (planned)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+
+  /healthz:
+    get:
+      summary: Check API health
+      security: []
+      responses:
+        "200":
+          description: API is responding
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    const: ok
+
+  /posts:
+    get:
+      tags: [Posts]
+      summary: List visible posts
+      description: Returns public posts and the caller's private posts.
+      security:
+        - BearerAuth: [posts:read]
+      responses:
+        "200":
+          description: Visible posts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Post'
+        "401":
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "403":
+          description: Insufficient scope or permission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      tags: [Posts]
+      summary: Create a post
+      description: The caller becomes the author. Visibility defaults to public.
+      security:
+        - BearerAuth: [posts:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostInput'
+      responses:
+        "201":
+          description: Post created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Post'
+          headers:
+            Location:
+              description: Relative URL of the new post
+              schema:
+                type: string
+        "400":
+          description: Invalid request or post ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "401":
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "403":
+          description: Insufficient scope or permission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /posts/{id}:
+    get:
+      tags:
+        - Posts
+      summary: Get a post by ID
+      x-rate-limit-planned: true
+      description: Requires posts:read. Only the owner can view a private post.
+
+      security:
+        - BearerAuth:
+            - posts:read
+
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Unique post identifier
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9_-]+$'
+          example: post_123
+
+      responses:
+        "200":
+          description: Post retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Post'
+
+        "400":
+          description: Invalid post ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "401":
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "403":
+          description: Insufficient scope or no permission to access this post
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "404":
+          description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "429":
+          description: Too many requests (planned)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    put:
+      tags: [Posts]
+      summary: Replace a post
+      description: Owner only. Requires content and defaults visibility to public.
+      security:
+        - BearerAuth: [posts:write]
+      parameters:
+        - $ref: '#/components/parameters/PostId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostInput'
+      responses:
+        "200":
+          description: Post replaced
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Post'
+        "400":
+          description: Invalid request or post ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "401":
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "403":
+          description: Insufficient scope or permission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      tags: [Posts]
+      summary: Update a post
+      description: Owner only. Updates the supplied fields.
+      security:
+        - BearerAuth: [posts:write]
+      parameters:
+        - $ref: '#/components/parameters/PostId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PostPatch'
+      responses:
+        "200":
+          description: Post updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Post'
+        "400":
+          description: Invalid request or post ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "401":
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "403":
+          description: Insufficient scope or permission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags: [Posts]
+      summary: Delete a post
+      description: Owner only.
+      security:
+        - BearerAuth: [posts:write]
+      parameters:
+        - $ref: '#/components/parameters/PostId'
+      responses:
+        "204":
+          description: Post deleted
+        "400":
+          description: Invalid request or post ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "401":
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "403":
+          description: Insufficient scope or permission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "404":
+          description: Post not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  parameters:
+    PostId:
+      name: id
+      in: path
+      required: true
+      description: Unique post identifier
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]+$'
+      example: post_123
+
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    PostInput:
+      allOf:
+        - $ref: '#/components/schemas/PostPatch'
+        - required: [content]
+
+    PostPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        content:
+          type: string
+          pattern: '\S'
+        visibility:
+          type: string
+          enum: [public, private]
+
+    TokenResponse:
+      type: object
+      required:
+        - access_token
+        - refresh_token
+        - token_type
+        - expires_in
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          description: Access token lifetime in seconds
+          example: 900
+        scope:
+          type: string
+          example: posts:read posts:write
+
+    Post:
+      type: object
+      required:
+        - id
+        - author_id
+        - content
+        - created_at
+      properties:
+        id:
+          type: string
+          example: post_123
+        author_id:
+          type: string
+          example: user_456
+        content:
+          type: string
+          example: Hello, this is my first post!
+        visibility:
+          type: string
+          enum:
+            - public
+            - private
+          example: public
+        created_at:
+          type: string
+          format: date-time
+
+    Error:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: INVALID_CREDENTIALS
+        message:
+          type: string
+          example: Invalid email or password
