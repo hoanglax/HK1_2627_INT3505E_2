@@ -1,0 +1,57 @@
+@baseUrl = https://api.github.com
+@owner = octocat
+@repo = Spoon-Knife
+@issueNumber = 1
+@pullNumber = 42658
+
+### Standard Methods — đọc danh sách và một issue
+GET {{baseUrl}}/repos/{{owner}}/{{repo}}/issues
+Accept: application/vnd.github+json
+
+###
+GET {{baseUrl}}/repos/{{owner}}/{{repo}}/issues/{{issueNumber}}
+Accept: application/vnd.github+json
+
+### Pagination — quan sát Link và rel="next"
+GET {{baseUrl}}/repos/{{owner}}/{{repo}}/issues?sort=created&direction=desc&per_page=2&page=1
+Accept: application/vnd.github+json
+
+### Filtering — danh sách có thể rỗng nếu không có kết quả khớp
+GET {{baseUrl}}/repos/{{owner}}/{{repo}}/issues?state=open&labels=bug
+Accept: application/vnd.github+json
+
+### Nested Resources
+GET {{baseUrl}}/repos/{{owner}}/{{repo}}/issues/{{issueNumber}}/comments
+Accept: application/vnd.github+json
+
+### Cross References — dùng issue_url và comments_url trong phản hồi
+GET {{baseUrl}}/repos/{{owner}}/{{repo}}/pulls/{{pullNumber}}
+Accept: application/vnd.github+json
+
+### Request Retrial — quan sát hạn mức, không cố tình tạo 403 hoặc 429
+GET {{baseUrl}}/rate_limit
+Accept: application/vnd.github+json
+
+# Nếu một GET gặp giới hạn, xem Retry-After hoặc x-ratelimit-reset trước khi thử lại.
+#
+# Các request ghi dưới đây chỉ để đọc, cần xác thực và quyền tương ứng.
+#
+# Standard Methods
+# POST {{baseUrl}}/repos/{{owner}}/{{repo}}/issues
+# Content-Type: application/json
+# {"title":"Issue minh họa"}
+#
+# Partial Update
+# PATCH {{baseUrl}}/repos/{{owner}}/{{repo}}/issues/{{issueNumber}}
+# Content-Type: application/json
+# {"title":"Tiêu đề mới"}
+#
+# Custom Methods
+# PUT {{baseUrl}}/repos/{{owner}}/{{repo}}/pulls/{{pullNumber}}/merge
+# Content-Type: application/json
+# {"merge_method":"squash"}
+#
+# Webhook
+# POST {{baseUrl}}/repos/{{owner}}/{{repo}}/hooks
+# Content-Type: application/json
+# {"name":"web","active":true,"events":["issues"],"config":{"url":"https://example.com/webhook","content_type":"json"}}
